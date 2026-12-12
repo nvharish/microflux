@@ -1,0 +1,24 @@
+{
+  "name": "@nexa/http",
+  "version": "0.0.0",
+  "description": "TBD",
+  "keywords": [
+    "TBD"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "TBD"
+  },
+  "license": "MIT",
+  "author": "N V Harish <nv.harish@outlook.com>",
+  "type": "module",
+  "main": "index.js",
+  "scripts": {
+    "test": "TBD"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}
