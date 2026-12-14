@@ -13,8 +13,7 @@ export interface HttpRequest {
   query: Record<string, string>;
   params: Record<string, string>;
   readonly headers: Record<string, string>;
-
-  body?<T = unknown>(): Promise<T>;
+  body<T = unknown>(): Promise<T>;
 }
 
 export interface HttpResponse {

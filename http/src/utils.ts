@@ -57,6 +57,7 @@ export function createHttpContext(req: IncomingMessage, res: ServerResponse): Ht
       path: req.url ?? '',
       query: {},
       params: {},
+      body: async <T = unknown>(): Promise<T> => undefined as unknown as T,
       headers: req.headers as Record<string, string>,
     },
     res: response

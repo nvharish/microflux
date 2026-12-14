@@ -1,5 +1,5 @@
 import { Server, IncomingMessage, ServerResponse, createServer } from 'node:http';
-import { AppOptions, Handler, HttpContext } from './types';
+import { AppOptions, Handler, HttpContext, Middleware, Next } from './types';
 import { CompiledRoute, compileRoute, createHttpContext } from './utils';
 
 export class HttpServer {
@@ -9,6 +9,11 @@ export class HttpServer {
     method: string;
     compiled: CompiledRoute;
     handler: Handler;
+  }> = [];
+  private middlewares: Array<{
+    path: string;
+    compiled: CompiledRoute;
+    handler: Middleware;
   }> = [];
 
   constructor(options: AppOptions) {
@@ -67,40 +72,75 @@ export class HttpServer {
         return res.end(JSON.stringify({ error: 'Payload Too Large' }));
       }
 
-      let receivedBytes: Number = 0;
-      const chunks: Uint8Array<ArrayBufferLike>[] = [];
-      let exceeded: boolean = false;
+      let rawBody: string = '';
+      ctx.req.body = async <T = unknown>(): Promise<T> => {
+        return new Promise((resolve, reject) => {
+          if (rawBody) {
+            resolve(JSON.parse(rawBody));
+            return;
+          }
 
-      req.on('data', (chunk) => {
-        receivedBytes += chunk.length;
+          let receivedBytes: Number = 0;
+          const chunks: Uint8Array<ArrayBufferLike>[] = [];
+          let exceeded: boolean = false;
 
-        if (receivedBytes > MAX_PAYLOAD_SIZE) {
-          exceeded = true;
-          res.writeHead(413, {
-            'Content-Type': 'application/json',
-            'Connection': 'close' // Signal client to stop sending
+          req.on('data', (chunk) => {
+            receivedBytes += chunk.length;
+
+            if (receivedBytes > MAX_PAYLOAD_SIZE) {
+              exceeded = true;
+              res.writeHead(413, {
+                'Content-Type': 'application/json',
+                'Connection': 'close' // Signal client to stop sending
+              });
+              res.end(JSON.stringify({ error: 'Payload Too Large' }));
+
+              // Stop reading and destroy the underlying socket to free memory
+              req.destroy();
+              return;
+            }
+
+            chunks.push(chunk);
           });
-          res.end(JSON.stringify({ error: 'Payload Too Large' }));
 
-          // Stop reading and destroy the underlying socket to free memory
-          req.destroy();
+          req.on('end', () => {
+            if (exceeded) return;
+
+            try {
+              rawBody = Buffer.concat(chunks).toString('utf8');
+              resolve(rawBody as T);
+            } catch (error: unknown) {
+              reject(error as T);
+            }
+          });
+        });
+      }
+
+      const matching = this.middlewares.filter(({
+        path,
+        compiled
+      }) => path === '/' || compiled.regex.test(url.pathname));
+
+      const dispatch = async (index: number): Promise<void> => {
+        if (index === matching.length) {
+          if (route) {
+            try {
+              await route.handler(ctx);
+            } catch (error: Error | unknown) {
+              await this.handleError(error as Error, ctx);
+            }
+          } else {
+            ctx.res.status(404).json({
+              error: `No route found for ${req.method} ${req.url}`
+            });
+          }
           return;
         }
 
-        chunks.push(chunk);
-      });
+        await matching[index].handler(ctx, () => dispatch(index + 1));
+      };
 
-      req.on('end', () => {
-        if (exceeded) return;
-
-        const rawBody = Buffer.concat(chunks).toString('utf8');
-      });
-
-      try {
-        await route.handler(ctx);
-      } catch (error: Error | unknown) {
-        await this.handleError(error as Error, ctx);
-      }
+      await dispatch(0);
     });
   }
 
@@ -119,6 +159,10 @@ export class HttpServer {
       compiled: compileRoute(path),
       handler
     });
+  }
+
+  public use(path: string, handler: Middleware): void {
+    this.middlewares.push({ path, compiled: compileRoute(path), handler });
   }
 
   public get(path: string, handler: Handler): void {
@@ -141,24 +185,3 @@ export class HttpServer {
     this.server.listen(port, callback);
   }
 }
-
-const httpServer = new HttpServer({
-  bodyLimit: 1048576, // 1 MB
-});
-
-httpServer.get('/users/:userId/orders/:orderId', async (ctx: HttpContext) => {
-  const { userId, orderId } = ctx.req.params;
-  //throw new Error('Simulated error for testing error handling'); // Simulate an error
-  console.log(ctx.req.query); // Log the query parameters
-  ctx.res.json({ message: `User ID: ${userId}, Order ID: ${orderId}` });
-});
-
-httpServer.get('/users', async (ctx: HttpContext) => {
-  //throw new Error('Simulated error for testing error handling'); // Simulate an error
-  console.log(ctx.req.query); // Log the query parameters
-  ctx.res.json({ message: 'Fetching users...' });
-});
-
-httpServer.listen(3000, () => {
-  console.log('Server is running on http://localhost:3000');
-});
