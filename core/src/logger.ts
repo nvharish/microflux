@@ -51,9 +51,9 @@ export class Logger {
       },
       timestamp: () => `,"timestamp":"${new Date().toISOString()}"`,
       transport:
-        options.env === "production"
-          ? undefined
-          : { target: "pino-pretty" },
+        options.env === "development"
+          ? { target: "pino-pretty" }
+          : undefined,
     });
   }
 
