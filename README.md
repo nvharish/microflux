@@ -1,7 +1,9 @@
 # Development roadmap
+
 ## Phase 1 — Core HTTP engine
 
 ### Must have
+
 - Native HTTP server
 
 - GET, POST, PUT, DELETE, PATCH
@@ -60,7 +62,8 @@
 
 - Semantic versioning
 
-## Nexa release plan
+## microflux release plan
+
 ### v0.1 Core framework
 
 HTTP server, router, context, middleware, responses and errors.

@@ -1,9 +1,17 @@
-// import { Context } from '@nexa/core';
+import { Context } from "@microflux/core";
+import { HttpLogger } from "./logger.js";
+import { IncomingHttpHeaders } from "node:http";
+import type { LoggerOption } from "@microflux/core";
 
-export type HandlerResult =
-  | unknown
-  | void
-  | Promise<unknown>;
+export type HttpLoggerOption = Omit<LoggerOption, "env" | "metadata"> & {
+  env?: string;
+  metadata?: {
+    name: string;
+    version: string;
+  };
+};
+
+export type HandlerResult = unknown | void | Promise<unknown>;
 
 export type Next = () => Promise<void>;
 
@@ -12,8 +20,9 @@ export interface HttpRequest {
   readonly path: string;
   query: Record<string, string>;
   params: Record<string, string>;
-  readonly headers: Record<string, string>;
+  readonly headers: IncomingHttpHeaders;
   body<T = unknown>(): Promise<T>;
+  log: HttpLogger;
 }
 
 export interface HttpResponse {
@@ -23,33 +32,19 @@ export interface HttpResponse {
   text(data: string, status?: number): void;
 }
 
-export interface HttpContext { //extends Context {
+export interface HttpContext extends Context {
   readonly req: HttpRequest;
   readonly res: HttpResponse;
 }
 
-export type Handler = (
-  ctx: HttpContext
-) => HandlerResult;
+export type Handler = (ctx: HttpContext) => HandlerResult;
 
-export type Middleware = (
-  ctx: HttpContext,
-  next: Next
-) => void | Promise<void>;
+export type Middleware = (ctx: HttpContext, next: Next) => void | Promise<void>;
 
-export interface RouteDefinition {
-  method: string;
-  path: string;
-  handler: Handler;
-}
-
-export interface AppOptions {
+export interface ServerOption {
   bodyLimit?: number;
   keepAliveTimeout?: number;
   requestTimeout?: number;
   keepAlive?: boolean;
-  onError?: (
-    error: Error,
-    ctx: HttpContext
-  ) => void | Promise<void>;
+  onError?: (error: Error, ctx: HttpContext) => void | Promise<void>;
 }

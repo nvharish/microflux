@@ -1,21 +1,13 @@
-import { HttpServer } from '../http/src/server';
-import { GrpcServer } from '../grpc/src/server';
+export type ServiceMetadata = {
+  name: string;
+  version: string;
+};
 
-type Transport = 'http' | 'grpc';
+export type LoggerOption = {
+  env: string;
+  metadata: ServiceMetadata;
+  redact?: string[];
+  logLevel?: string;
+};
 
-export class Nexa {
-  private server: HttpServer | GrpcServer;
-
-  constructor(transport: Transport, options: { payloadLimit?: number }) {
-    switch (transport) {
-      case 'http':
-        this.server = new HttpServer(options);
-        break;
-      case 'grpc':
-        this.server = new GrpcServer(options);
-        break;
-      default:
-        throw new Error(`Unsupported transport: ${transport}`);
-    }
-  }
-}
+export interface Context { }

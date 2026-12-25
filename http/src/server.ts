@@ -1,12 +1,33 @@
-import { Server, IncomingMessage, ServerResponse, createServer } from 'node:http';
-import { AppOptions, Handler, HttpContext, Middleware, Next } from './types';
-import { CompiledRoute, compileRoute, createHttpContext } from './utils';
+import {
+  Server,
+  IncomingMessage,
+  ServerResponse,
+  createServer,
+} from "node:http";
+import { LoggerOption } from "@microflux/core";
+import {
+  ServerOption,
+  Handler,
+  HttpContext,
+  Middleware,
+  Next,
+  HttpLoggerOption,
+} from "./types.js";
+import {
+  CompiledRoute,
+  compileRoute,
+  createHttpContext,
+  readRequestBody,
+} from "./utils.js";
+import { resolveLoggerOptions } from "./metadata.js";
+import { requestStartTimes } from "./timing.js";
 
 export class HttpServer {
   private server: Server;
-  private options: AppOptions;
+  private options: ServerOption;
   private routes: Array<{
     method: string;
+    path: string;
     compiled: CompiledRoute;
     handler: Handler;
   }> = [];
@@ -15,173 +36,234 @@ export class HttpServer {
     compiled: CompiledRoute;
     handler: Middleware;
   }> = [];
+  private loggerOptions: LoggerOption;
 
-  constructor(options: AppOptions) {
-    this.options = options;
+  constructor(serverOptions?: ServerOption, loggerOptions?: HttpLoggerOption) {
+    this.options = serverOptions ?? {};
+    this.loggerOptions = resolveLoggerOptions(loggerOptions);
+    if (
+      this.options.bodyLimit !== undefined &&
+      this.options.bodyLimit < 0
+    ) {
+      throw new Error("bodyLimit cannot be negative");
+    }
+    this.routes.push({
+      method: "GET",
+      path: "/health",
+      compiled: compileRoute("/health"),
+      handler: (ctx) => ctx.res.json({ status: "ok" }),
+    });
+
     this.server = createServer({
-      keepAliveTimeout: options.keepAliveTimeout ?? 65000,
-      requestTimeout: options.requestTimeout ?? 300000,
-      keepAlive: options.keepAlive ?? false
+      keepAliveTimeout: this.options.keepAliveTimeout ?? 65000,
+      requestTimeout: this.options.requestTimeout ?? 300000,
+    });
+    this.server.on("clientError", (error: Error, socket) => {
+      const isTimeout =
+        "code" in error && error.code === "ERR_HTTP_REQUEST_TIMEOUT";
+      const status = isTimeout
+        ? "408 Request Timeout"
+        : "400 Bad Request";
+      socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\n\r\n`);
     });
 
-    this.server.on('clientError', (err: Error, socket) => {
-      console.error('Client error:', err);
-      socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
+    this.server.on("error", () => { });
+
+    this.server.on("request", (req, res) => {
+      requestStartTimes.set(res, process.hrtime.bigint());
+      void this.handleRequest(req, res, this.loggerOptions);
     });
+  }
 
-    this.server.on('error', (error: Error) => {
-      console.error(error);
-    });
-
-    this.server.on('request', async (req: IncomingMessage, res: ServerResponse) => {
-      const url = new URL(req.url ?? '/', 'http://localhost');
-
-      const route = this.routes.find((candidate) =>
-        candidate.method === req.method &&
-        candidate.compiled.regex.test(url.pathname)
-      );
-
-      if (!route) {
-        res.writeHead(404, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: `No route found for ${req.method} ${req.url}` }));
+  private async handleRequest(
+    req: IncomingMessage,
+    res: ServerResponse,
+    loggerOptions?: LoggerOption,
+  ): Promise<void> {
+    let ctx: HttpContext | undefined;
+    try {
+      let url: URL;
+      try {
+        url = new URL(
+          req.url ?? "/",
+          `http://${req.headers.host ?? "localhost"}`,
+        );
+      } catch {
+        res.writeHead(400, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "Bad Request" }));
         return;
       }
 
-      const match = url.pathname.match(route.compiled.regex);
+      const requestContext = createHttpContext(req, res, loggerOptions);
+      ctx = requestContext;
+      let routeMatch: RegExpExecArray | null = null;
+      const route = this.routes.find((candidate) => {
+        if (candidate.method !== req.method) return false;
+        routeMatch = candidate.compiled.regex.exec(url.pathname);
+        return routeMatch !== null;
+      });
+
+      if (!route) {
+        requestContext.res.status(404).json({
+          error: `No route found for ${req.method} ${req.url}`,
+        });
+        return;
+      }
+
+      const match = routeMatch;
       if (!match) return;
 
-      const ctx = createHttpContext(req, res);
-      ctx.req.query = Object.fromEntries(url.searchParams);
-      Object.freeze(ctx.req.query);
+      requestContext.req.query = Object.fromEntries(url.searchParams);
+      Object.freeze(requestContext.req.query);
 
       if (route.compiled.keys.length) {
-        ctx.req.params = Object.fromEntries(
-          route.compiled.keys.map((key, index) => [
-            key,
-            decodeURIComponent(match[index + 1])
-          ])
-        );
-        Object.freeze(ctx.req.params);
+        try {
+          requestContext.req.params = Object.fromEntries(
+            route.compiled.keys.map((key, index) => [
+              key,
+              decodeURIComponent(match[index + 1]),
+            ]),
+          );
+        } catch {
+          requestContext.res
+            .status(400)
+            .json({ error: "Malformed route parameter" });
+          return;
+        }
+        Object.freeze(requestContext.req.params);
       }
 
-      const contentLength: Number = parseInt(req.headers['content-length'] || '0', 10);
-      const MAX_PAYLOAD_SIZE: Number = this.options.bodyLimit || 2097152
-
-      if (contentLength > MAX_PAYLOAD_SIZE) {
-        res.writeHead(413, { 'Content-Type': 'application/json' });
-        return res.end(JSON.stringify({ error: 'Payload Too Large' }));
+      const bodyLimit = this.options.bodyLimit ?? 2097152;
+      const contentLength = Number(req.headers["content-length"] ?? 0);
+      if (Number.isFinite(contentLength) && contentLength > bodyLimit) {
+        res.writeHead(413, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "Payload Too Large" }));
+        return;
       }
 
-      let rawBody: string = '';
-      ctx.req.body = async <T = unknown>(): Promise<T> => {
-        return new Promise((resolve, reject) => {
-          if (rawBody) {
-            resolve(JSON.parse(rawBody));
-            return;
-          }
+      let bodyPromise: Promise<unknown> | undefined;
+      requestContext.req.body = async <T = unknown>(): Promise<T> => {
+        if (!bodyPromise) {
+          bodyPromise = readRequestBody(req, res, bodyLimit);
+        }
+        return bodyPromise as Promise<T>;
+      };
 
-          let receivedBytes: Number = 0;
-          const chunks: Uint8Array<ArrayBufferLike>[] = [];
-          let exceeded: boolean = false;
-
-          req.on('data', (chunk) => {
-            receivedBytes += chunk.length;
-
-            if (receivedBytes > MAX_PAYLOAD_SIZE) {
-              exceeded = true;
-              res.writeHead(413, {
-                'Content-Type': 'application/json',
-                'Connection': 'close' // Signal client to stop sending
-              });
-              res.end(JSON.stringify({ error: 'Payload Too Large' }));
-
-              // Stop reading and destroy the underlying socket to free memory
-              req.destroy();
-              return;
-            }
-
-            chunks.push(chunk);
-          });
-
-          req.on('end', () => {
-            if (exceeded) return;
-
-            try {
-              rawBody = Buffer.concat(chunks).toString('utf8');
-              resolve(rawBody as T);
-            } catch (error: unknown) {
-              reject(error as T);
-            }
-          });
-        });
-      }
-
-      const matching = this.middlewares.filter(({
-        path,
-        compiled
-      }) => path === '/' || compiled.regex.test(url.pathname));
+      const matching = this.middlewares.filter(
+        ({ path, compiled }) =>
+          path === "/" ||
+          url.pathname === path ||
+          url.pathname.startsWith(`${path}/`) ||
+          compiled.regex.test(url.pathname),
+      );
 
       const dispatch = async (index: number): Promise<void> => {
         if (index === matching.length) {
-          if (route) {
-            try {
-              await route.handler(ctx);
-            } catch (error: Error | unknown) {
-              await this.handleError(error as Error, ctx);
-            }
-          } else {
-            ctx.res.status(404).json({
-              error: `No route found for ${req.method} ${req.url}`
-            });
-          }
+          await route.handler(requestContext);
           return;
         }
-
-        await matching[index].handler(ctx, () => dispatch(index + 1));
+        const next: Next = () => dispatch(index + 1);
+        await matching[index].handler(requestContext, next);
       };
 
       await dispatch(0);
-    });
-  }
-
-  private async handleError(error: Error, ctx: HttpContext): Promise<void> {
-    console.error(error);
-    if (this.options.onError) {
-      await this.options.onError(error, ctx);
-    } else {
-      ctx.res.status(500).json({ error: 'Internal Server Error' });
+    } catch (error) {
+      ctx ??= createHttpContext(req, res, loggerOptions);
+      await this.handleError(error, ctx, res);
     }
   }
 
-  private registerRoute(method: string, path: string, handler: Handler): void {
+  private async handleError(
+    error: unknown,
+    ctx: HttpContext,
+    res: ServerResponse,
+  ): Promise<void> {
+    if (res.headersSent || res.writableEnded) return;
+    if (this.options.onError) {
+      await this.options.onError(
+        error instanceof Error ? error : new Error(String(error)),
+        ctx,
+      );
+    } else {
+      ctx.res.status(500).json({ error: "Internal Server Error" });
+    }
+  }
+
+  private registerRoute(
+    method: string,
+    path: string,
+    handler: Handler,
+  ): void {
     this.routes.push({
       method,
+      path,
       compiled: compileRoute(path),
-      handler
+      handler,
     });
   }
 
-  public use(path: string, handler: Middleware): void {
-    this.middlewares.push({ path, compiled: compileRoute(path), handler });
+  public use(path: string, handler: Middleware): void;
+  public use(handler: Middleware): void;
+  public use(
+    pathOrHandler: string | Middleware,
+    maybeHandler?: Middleware,
+  ): void {
+    if (typeof pathOrHandler === "string") {
+      this.middlewares.push({
+        path: pathOrHandler,
+        compiled: compileRoute(pathOrHandler),
+        handler: maybeHandler!,
+      });
+    } else {
+      this.middlewares.push({
+        path: "/",
+        compiled: compileRoute("/"),
+        handler: pathOrHandler,
+      });
+    }
   }
 
   public get(path: string, handler: Handler): void {
-    this.registerRoute('GET', path, handler);
+    if (path === "/health") {
+      this.routes = this.routes.filter(
+        (route) => route.method !== "GET" || route.path !== "/health",
+      );
+    }
+    this.registerRoute("GET", path, handler);
   }
-
   public post(path: string, handler: Handler): void {
-    this.registerRoute('POST', path, handler);
+    this.registerRoute("POST", path, handler);
   }
-
   public put(path: string, handler: Handler): void {
-    this.registerRoute('PUT', path, handler);
+    this.registerRoute("PUT", path, handler);
   }
-
+  public patch(path: string, handler: Handler): void {
+    this.registerRoute("PATCH", path, handler);
+  }
   public delete(path: string, handler: Handler): void {
-    this.registerRoute('DELETE', path, handler);
+    this.registerRoute("DELETE", path, handler);
   }
 
-  public listen(port: number, callback?: () => void): void {
-    this.server.listen(port, callback);
+  public listen(callback?: () => void): Server;
+  public listen(port: number, callback?: () => void): Server;
+  public listen(port: number, host: string, callback?: () => void): Server;
+  public listen(
+    portOrCallback: number | (() => void) = 3000,
+    hostOrCallback: string | (() => void) = "0.0.0.0",
+    callback?: () => void,
+  ): Server {
+    if (typeof portOrCallback === "function") {
+      return this.server.listen(3000, "0.0.0.0", portOrCallback);
+    }
+
+    if (typeof hostOrCallback === "function") {
+      return this.server.listen(portOrCallback, "0.0.0.0", hostOrCallback);
+    }
+
+    return this.server.listen(portOrCallback, hostOrCallback, callback);
+  }
+
+  public close(callback?: (error?: Error) => void): Server {
+    return this.server.close(callback);
   }
 }

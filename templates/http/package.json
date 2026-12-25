@@ -5,11 +5,35 @@
   "type": "module",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "dev": "node --env-file=.env --watch --import tsx src/index.ts",
+    "start": "node --env-file=.env --import tsx src/index.ts",
+    "start:production": "npm run build && node dist/index.js",
+    "start:production:env": "npm run build && node --env-file=.env.production dist/index.js",
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint \"src/**/*.ts\"",
+    "test": "mocha --import=tsx \"test/**/*.test.ts\"",
+    "test:types": "tsc -p tsconfig.test.json",
+    "audit": "npm audit",
+    "audit:fix": "npm audit fix",
+    "outdated": "npm outdated",
+    "update": "npm update",
+    "coverage": "node -e \"require('node:fs').rmSync('.coverage',{recursive:true,force:true})\" && tsc -p tsconfig.coverage.json && c8 --reporter=text --reporter=html --check-coverage --lines=80 --branches=80 --functions=80 --statements=80 mocha \".coverage/test/**/*.test.js\""
+  },
+  "dependencies": {
+    "@microflux/http": "file:../../http"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/chai": "^5.2.3",
+    "@types/mocha": "^10.0.10",
     "@types/node": "^26.6.11",
+    "c8": "^10.1.3",
+    "chai": "^6.3.0",
+    "eslint": "^10.0.2",
+    "mocha": "^12.0.3",
     "tsx": "^4.23.15",
-    "typescript": "^7.0.2"
+    "typescript": "6.0.2",
+    "typescript-eslint": "^8.56.1"
   }
 }
