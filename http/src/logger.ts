@@ -39,7 +39,6 @@ export class HttpLogger extends Logger {
     };
 
     super(httpOptions);
-
     const createPinoHttp = pinoHttpModule.default as unknown as (
       options: Record<string, unknown>,
     ) => PinoHttpLogger;

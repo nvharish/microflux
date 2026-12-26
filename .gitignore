@@ -14,9 +14,9 @@ coverage/
 .env
 .env.*
 !.env.example
-!templates/http/.env
-!templates/http/.env.*
-templates/http/.env.production
+!cli/templates/http/.env
+!cli/templates/http/.env.*
+cli/templates/http/.env.production
 
 # Logs
 *.log

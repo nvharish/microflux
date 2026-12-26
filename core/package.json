@@ -1,6 +1,6 @@
 {
   "name": "@microflux/core",
-  "version": "0.0.0",
+  "version": "0.0.1",
   "description": "Core types and utilities for the Microflux TypeScript framework",
   "keywords": [
     "microflux",
@@ -62,6 +62,14 @@
   },
   "dependencies": {
     "pino": "^10.4.0"
+  },
+  "peerDependencies": {
+    "pino-pretty": "^13.2.0"
+  },
+  "peerDependenciesMeta": {
+    "pino-pretty": {
+      "optional": true
+    }
   },
   "engines": {
     "node": ">=20"

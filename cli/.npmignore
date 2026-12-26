@@ -1,0 +1,5 @@
+node_modules/
+test/
+*.tgz
+!templates/http/.env
+!templates/http/.gitignore

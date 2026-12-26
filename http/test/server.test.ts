@@ -11,7 +11,9 @@ import {
 } from "../src/utils.js";
 
 async function startServer(server: HttpServer): Promise<number> {
-  await new Promise<void>((resolve) => server.listen(0, resolve));
+  await new Promise<void>((resolve) =>
+    server.listen(0, "127.0.0.1", resolve),
+  );
   const address = (server as unknown as {
     server: { address(): AddressInfo | null };
   }).server.address();
@@ -80,7 +82,9 @@ describe("HTTP utilities", () => {
         202,
       );
     });
-    await new Promise<void>((resolve) => nativeServer.listen(0, resolve));
+    await new Promise<void>((resolve) =>
+      nativeServer.listen(0, "127.0.0.1", resolve),
+    );
     const address = nativeServer.address() as AddressInfo;
 
     try {
@@ -504,7 +508,9 @@ describe("HttpServer", () => {
   it("returns an error for a malformed request URL", async () => {
     const server = new HttpServer();
     server.get("/health", (ctx) => ctx.res.text("ok"));
-    await new Promise<void>((resolve) => server.listen(0, resolve));
+    await new Promise<void>((resolve) =>
+      server.listen(0, "127.0.0.1", resolve),
+    );
     const address = (
       server as unknown as { server: { address(): AddressInfo | null } }
     ).server.address();

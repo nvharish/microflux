@@ -28,7 +28,7 @@ npm start
 
 ## Environment configuration
 
-The checked-in [`.env`](/C:/Users/HarishNV/workspace/microflux/templates/http/.env) file is the development default:
+The `.env.development.example` file is the development template:
 
 - `NODE_ENV=development`
 - `PORT=3000`
@@ -50,7 +50,7 @@ npm run build
 npm run start:production
 ```
 
-Never commit credentials or other secrets. `.env.production` is ignored by Git.
+Never commit credentials or other secrets. `.env` and `.env.production` are ignored by Git.
 
 ## Conventions
 

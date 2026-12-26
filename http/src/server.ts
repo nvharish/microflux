@@ -109,7 +109,6 @@ export class HttpServer {
         });
         return;
       }
-
       const match = routeMatch;
       if (!match) return;
 
